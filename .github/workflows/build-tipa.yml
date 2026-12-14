@@ -9,7 +9,7 @@ on:
 
 jobs:
   build-tipa:
-    runs-on: macos-15
+    runs-on: macos-14
 
     env:
       THEOS: ${{ github.workspace }}/theos
