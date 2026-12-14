@@ -1,4 +1,4 @@
-name: Build TrollStore .tipa
+name: Heni .tipa
 
 on:
   push:
@@ -9,7 +9,7 @@ on:
 
 jobs:
   build-tipa:
-    runs-on: macos
+    runs-on: macos-latest
 
     env:
       THEOS: ${{ github.workspace }}/theos
