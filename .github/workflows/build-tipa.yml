@@ -1,20 +1,19 @@
-name: Heni .tipa
+name: Build TrollStore .tipa
 
 on:
+  workflow_dispatch:
   push:
     branches: [ "main" ]
-  pull_request:
-    branches: [ "main" ]
-  workflow_dispatch:
 
 jobs:
   build-tipa:
-    runs-on: macos-15
+    runs-on: macos-latest
+    timeout-minutes: 25
 
     env:
       THEOS: ${{ github.workspace }}/theos
       TARGET: iphone:clang:latest:14.0
-      APP_NAME: MyApp
+      APP_NAME: Heni
 
     steps:
       - name: Checkout repository
@@ -22,13 +21,21 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Install tools (ldid, dpkg, etc.)
+      - name: Cache Theos
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.THEOS }}
+          key: theos-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Install tools (ldid, dpkg)
         run: |
           brew install ldid dpkg
 
       - name: Setup Theos
         run: |
-          git clone --recursive https://github.com/theos/theos.git "$THEOS"
+          if [ ! -d "$THEOS/bin" ]; then
+            git clone --recursive https://github.com/theos/theos.git "$THEOS"
+          fi
 
       - name: Build project with Theos
         run: |
@@ -38,13 +45,10 @@ jobs:
         run: |
           mkdir -p tipa_stage/Payload/"${APP_NAME}.app"
 
-          # Nếu project build ra .app trong .theos/obj thì copy sang Payload
           APP_BUILD_DIR=$(find .theos/obj -maxdepth 3 -name "*.app" | head -n 1)
           if [ -n "$APP_BUILD_DIR" ]; then
             cp -R "$APP_BUILD_DIR"/* tipa_stage/Payload/"${APP_NAME}.app"/
           else
-            # Trường hợp chỉ build ra binary/dylib hoặc dùng .deb:
-            # Giải nén .deb nếu có và đưa binary/resources vào .app
             DEB_FILE=$(find packages -name "*.deb" | head -n 1)
             if [ -n "$DEB_FILE" ]; then
               dpkg-deb -x "$DEB_FILE" tipa_stage/deb_root
@@ -52,19 +56,16 @@ jobs:
             fi
           fi
 
-          # Đảm bảo có Info.plist (nếu chưa có trong .app thì copy từ repo nếu tồn tại)
           if [ ! -f "tipa_stage/Payload/${APP_NAME}.app/Info.plist" ] && [ -f "Info.plist" ]; then
             cp Info.plist "tipa_stage/Payload/${APP_NAME}.app/Info.plist"
           fi
 
-          # Ký entitlement cơ bản cho TrollStore bằng ldid (nếu có file entitlements.plist)
           if [ -f "entitlements.plist" ]; then
             ldid -Sentitlements.plist "tipa_stage/Payload/${APP_NAME}.app/${APP_NAME}" 2>/dev/null || true
           else
             ldid -S "tipa_stage/Payload/${APP_NAME}.app/${APP_NAME}" 2>/dev/null || true
           fi
 
-          # Nén thành file .tipa
           cd tipa_stage
           zip -r "../${APP_NAME}.tipa" Payload
 
@@ -72,4 +73,4 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: tipa-package
-          path: "${{ env.APP_NAME }}.tipa"
+          path: "Heni.tipa"
