@@ -1,4 +1,4 @@
-name: Build TrollStore .tipa
+name: Build TIPA
 
 on:
   workflow_dispatch:
@@ -8,69 +8,51 @@ on:
 jobs:
   build-tipa:
     runs-on: macos-latest
-    timeout-minutes: 25
-
-    env:
-      THEOS: ${{ github.workspace }}/theos
-      TARGET: iphone:clang:latest:14.0
-      APP_NAME: Heni
-
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-        with:
-          submodules: recursive
 
-      - name: Cache Theos
-        uses: actions/cache@v4
-        with:
-          path: ${{ env.THEOS }}
-          key: theos-${{ runner.os }}-${{ runner.arch }}
-
-      - name: Install tools (ldid, dpkg)
+      - name: Inspect project and scripts
         run: |
-          brew install ldid dpkg
+          ls -la
+          ls -la src src/scripts src/App src/Resources src/build/remote || true
+          chmod +x src/scripts/*.sh || true
 
-      - name: Setup Theos
+      - name: Build remote binaries and main target
         run: |
-          if [ ! -d "$THEOS/bin" ]; then
-            git clone --recursive https://github.com/theos/theos.git "$THEOS"
+          cd src
+          if [ -f scripts/build_remote.sh ]; then
+            ./scripts/build_remote.sh
+          fi
+          make -j$(sysctl -n hw.ncpu)
+
+      - name: Package TIPA via make_tipa.sh or fallback zip
+        run: |
+          cd src
+          mkdir -p dist/Payload
+          if [ -f scripts/make_tipa.sh ]; then
+            ./scripts/make_tipa.sh || true
           fi
 
-      - name: Build project with Theos
-        run: |
-          make package FINALPACKAGE=1
-
-      - name: Package .tipa
-        run: |
-          mkdir -p tipa_stage/Payload/"${APP_NAME}.app"
-
-          APP_BUILD_DIR=$(find .theos/obj -maxdepth 3 -name "*.app" | head -n 1)
-          if [ -n "$APP_BUILD_DIR" ]; then
-            cp -R "$APP_BUILD_DIR"/* tipa_stage/Payload/"${APP_NAME}.app"/
-          else
-            DEB_FILE=$(find packages -name "*.deb" | head -n 1)
-            if [ -n "$DEB_FILE" ]; then
-              dpkg-deb -x "$DEB_FILE" tipa_stage/deb_root
-              find tipa_stage/deb_root -type f -perm +111 -exec cp {} tipa_stage/Payload/"${APP_NAME}.app/${APP_NAME}" \;
+          APP_BUNDLE=$(find . -maxdepth 4 -name "*.app" | head -n 1 || true)
+          if [ -n "$APP_BUNDLE" ]; then
+            cp -R "$APP_BUNDLE" dist/Payload/
+            if [ -f Resources/entitlements.plist ]; then
+              codesign -s - --entitlements Resources/entitlements.plist --force "dist/Payload/$(basename "$APP_BUNDLE")" || true
             fi
           fi
 
-          if [ ! -f "tipa_stage/Payload/${APP_NAME}.app/Info.plist" ] && [ -f "Info.plist" ]; then
-            cp Info.plist "tipa_stage/Payload/${APP_NAME}.app/Info.plist"
+          TIPA_OUT=$(find . -maxdepth 4 -name "*.tipa" | head -n 1 || true)
+          if [ -z "$TIPA_OUT" ] && [ -n "$APP_BUNDLE" ]; then
+            cd dist && zip -r9 ../output.tipa Payload && cd ..
+            TIPA_OUT="output.tipa"
           fi
 
-          if [ -f "entitlements.plist" ]; then
-            ldid -Sentitlements.plist "tipa_stage/Payload/${APP_NAME}.app/${APP_NAME}" 2>/dev/null || true
-          else
-            ldid -S "tipa_stage/Payload/${APP_NAME}.app/${APP_NAME}" 2>/dev/null || true
-          fi
+          test -n "$TIPA_OUT" && echo "BUILT_TIPA=$TIPA_OUT" >> "$GITHUB_ENV"
 
-          cd tipa_stage
-          zip -r "../${APP_NAME}.tipa" Payload
-
-      - name: Upload .tipa artifact
+      - name: Upload TIPA artifact
+        if: env.BUILT_TIPA != ''
         uses: actions/upload-artifact@v4
         with:
-          name: tipa-package
-          path: "Heni.tipa"
+          name: wuiynlcheat-tipa
+          path: src/${{ env.BUILT_TIPA }}
